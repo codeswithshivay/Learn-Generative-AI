@@ -1,5 +1,6 @@
-import { readdir } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
+import { TextDecoder } from 'node:util';
 import { Types } from 'mongoose';
 import { ProjectModel } from '../models/project.model.js';
 
@@ -14,9 +15,118 @@ const IGNORED_DIRECTORY_NAMES = new Set([
 
 const IGNORED_FILE_NAMES = new Set(['.env']);
 
+const SUPPORTED_FILE_EXTENSIONS = new Set([
+  '.astro',
+  '.bash',
+  '.c',
+  '.cc',
+  '.cfg',
+  '.cjs',
+  '.conf',
+  '.cpp',
+  '.cs',
+  '.css',
+  '.cxx',
+  '.gql',
+  '.go',
+  '.graphql',
+  '.h',
+  '.hh',
+  '.hpp',
+  '.htm',
+  '.html',
+  '.ini',
+  '.java',
+  '.js',
+  '.json',
+  '.jsonc',
+  '.jsx',
+  '.kt',
+  '.kts',
+  '.less',
+  '.mjs',
+  '.md',
+  '.mdx',
+  '.php',
+  '.py',
+  '.pyi',
+  '.rb',
+  '.rs',
+  '.rake',
+  '.scss',
+  '.sh',
+  '.sql',
+  '.svelte',
+  '.svg',
+  '.swift',
+  '.toml',
+  '.ts',
+  '.tsx',
+  '.txt',
+  '.vue',
+  '.xml',
+  '.yaml',
+  '.yml',
+]);
+
+const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
+
 export interface DiscoveredProjectFile {
   absolutePath: string;
   relativePath: string;
+}
+
+export interface SourceFile {
+  absolutePath: string;
+  relativePath: string;
+  fileFormat: string;
+  content: string;
+  size: number;
+}
+
+export async function readProjectFiles(
+  discoveredFiles: DiscoveredProjectFile[],
+): Promise<SourceFile[]> {
+  const sourceFiles: SourceFile[] = [];
+
+  for (const discoveredFile of discoveredFiles) {
+    const fileFormat = path.extname(discoveredFile.relativePath).toLowerCase();
+    if (!SUPPORTED_FILE_EXTENSIONS.has(fileFormat)) continue;
+
+    try {
+      const fileBuffer = await readFile(discoveredFile.absolutePath);
+      if (isBinaryFile(fileBuffer)) continue;
+
+      const content = UTF8_DECODER.decode(fileBuffer);
+      if (content.trim().length === 0) continue;
+
+      sourceFiles.push({
+        absolutePath: discoveredFile.absolutePath,
+        relativePath: discoveredFile.relativePath,
+        fileFormat,
+        content,
+        size: fileBuffer.byteLength,
+      });
+    } catch (error) {
+      console.error('Failed to read project file. Skipping file.', {
+        absolutePath: discoveredFile.absolutePath,
+        error,
+      });
+    }
+  }
+
+  return sourceFiles;
+}
+
+function isBinaryFile(fileBuffer: Buffer): boolean {
+  if (fileBuffer.includes(0)) return true;
+
+  try {
+    UTF8_DECODER.decode(fileBuffer);
+    return false;
+  } catch {
+    return true;
+  }
 }
 
 export async function discoverProjectFiles(projectId: string): Promise<DiscoveredProjectFile[]> {
@@ -30,6 +140,7 @@ export async function discoverProjectFiles(projectId: string): Promise<Discovere
   }
 
   const projectRoot = path.resolve(project.path);
+
   return discoverFiles(projectRoot, projectRoot);
 }
 
